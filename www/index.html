@@ -89,7 +89,7 @@ input[type=text],input[type=number],input[type=password],textarea,select,.log,.h
 .chk-row input{margin-top:2px;flex:none}
 </style>
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' https://fabricapp-aako.onrender.com https://cdnjs.cloudflare.com data: blob:; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; frame-src 'self' data: blob: https:; connect-src 'self' https://fabricapp-aako.onrender.com https://api.github.com https://*.onrender.com;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' https://lafabricapp-1-0.onrender.com https://cdnjs.cloudflare.com data: blob:; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; frame-src 'self' data: blob: https:; connect-src 'self' https://lafabricapp-1-0.onrender.com https://api.github.com https://*.onrender.com;">
 <style id="lf-tema">html,body{background:#0d1117 !important;color:#e6edf3 !important;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif !important;font-size:16px !important}</style>
 </head>
 <body>
@@ -419,7 +419,7 @@ input[type=text],input[type=number],input[type=password],textarea,select,.log,.h
 </div>
 <script>
 // ===== CONFIGURACIÓN FIJA =====
-const API_FIJA = 'https://fabricapp-aako.onrender.com';
+const API_FIJA = 'https://lafabricapp-1-0.onrender.com';
 const TOKEN_FIJO = '';
 // ================================
 const API = localStorage.getItem('api_base') || API_FIJA;
@@ -447,7 +447,7 @@ function log(msg, cls) {
   el.appendChild(line); el.scrollTop = el.scrollHeight;
 }
 function slugify(s) {
-  return (s || 'app').normalize('NFD').replace(/[̀-ͯ]/g, '')
+  return (s || 'app').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'app';
 }
 function tiempoRel(ts) {
@@ -1816,91 +1816,6 @@ $('bBuild').onclick = async () => {
     ctl = null;
   }
 };
-
-// ---- descarga automática del APK desde el servidor ----
-function urlDescargaApk(repo, downloadUrl) {
-  return downloadUrl || (API + '/api/download-apk?repo=' + encodeURIComponent(repo));
-}
-
-function dispararDescargaBlob(blob, filename) {
-  const urlObj = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = urlObj;
-  a.download = filename || 'app.apk';
-  a.rel = 'noopener';
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(urlObj), 15000);
-}
-
-function abrirEnlaceRespaldoApk(url) {
-  const token = obtenerToken();
-  const sep = url.indexOf('?') === -1 ? '?' : '&';
-  const finalUrl = token ? (url + sep + 'token=' + encodeURIComponent(token)) : url;
-  if (window.Capacitor) {
-    window.open(finalUrl, '_system');
-  } else {
-    window.open(finalUrl, '_blank', 'noopener');
-  }
-}
-
-async function descargarConAuth(url, filename) {
-  try {
-    const token = obtenerToken();
-    const r = await fetch(url, {
-      credentials: 'include',
-      headers: token ? { Authorization: 'Bearer ' + token } : {}
-    });
-    if (!r.ok) throw new Error('Error ' + r.status);
-    const ct = (r.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('application/json') || ct.includes('text/html')) {
-      const txt = await r.text();
-      throw new Error('Respuesta no binaria: ' + txt.slice(0, 120));
-    }
-    const rawBlob = await r.blob();
-    if (!rawBlob.size) throw new Error('El servidor devolvió un archivo vacío');
-    const apkBlob = rawBlob.type === 'application/vnd.android.package-archive'
-      ? rawBlob
-      : new Blob([rawBlob], { type: 'application/vnd.android.package-archive' });
-    dispararDescargaBlob(apkBlob, filename);
-    return true;
-  } catch (e) {
-    console.error('Descarga APK:', e);
-    return false;
-  }
-}
-
-function construirUrlRespaldo(url) {
-  try {
-    const parsed = new URL(url, API);
-    const repoParam = parsed.searchParams.get('repo') || '';
-    if (/\/api\/download-apk/i.test(parsed.pathname)) {
-      return API + '/api/artifact' + (repoParam ? ('?repo=' + encodeURIComponent(repoParam)) : '');
-    }
-  } catch (e) {}
-  return '';
-}
-
-async function descargarAutomaticamente(url, filename) {
-  const msg = $('apkDownloadMsg');
-  if (msg) { msg.classList.remove('hidden'); msg.textContent = 'Descargando el APK…'; }
-  let ok = await descargarConAuth(url, filename);
-  const respaldo = construirUrlRespaldo(url);
-  if (!ok && respaldo) {
-    if (msg) msg.textContent = 'Probando ruta alternativa del servidor (/api/artifact)…';
-    ok = await descargarConAuth(respaldo, filename);
-  }
-  if (!ok) {
-    const targetUrl = respaldo || url;
-    abrirEnlaceRespaldoApk(targetUrl);
-    if (msg) msg.textContent = 'Si /api/download-apk no existe en Render, revisá /api/artifact o bajá el APK desde el botón “Repositorio → Actions”.';
-    return false;
-  }
-  if (msg) msg.textContent = '✓ Descarga iniciada. Si no aparece, tocá “Descargar APK”.';
-  return true;
-}
 
 // ---- mantenimiento: respaldo, restauración y salud ----
 $('bHealthCheck').onclick = async () => {
