@@ -550,20 +550,6 @@ async function api(path, opts, intentos) {
   if (!r.ok) throw new Error(d.error || ('Error ' + r.status));
   return d;
 }
-async function descargarArchivoProtegido(path, filename) {
-  const tok = obtenerToken();
-  const r = await fetchConTimeout(API + path, { headers: tok ? { Authorization: 'Bearer ' + tok } : {} }, 60000);
-  if (!r.ok) {
-    const d = await r.json().catch(() => ({}));
-    throw new Error(d.error || ('Error descargando el archivo (' + r.status + ').'));
-  }
-  const blob = await r.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename || 'apk.zip';
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
 async function checkServerHealth() {
   const pillSrv = $('pillSrv');
   if (!pillSrv) return false;
@@ -725,7 +711,7 @@ function construirBloqueSeguridad(cfg) {
   const jsLines = [];
   if (c.privEnlacesSeguros) {
     jsLines.push("window.lfSafeText=function(el,v){if(!el)return;el.textContent=v==null?'':String(v);};");
-    jsLines.push("document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[href]'):null;if(!a)return;var h=a.getAttribute('href')||'';if(/^https?:\\/\\//i.test(h)){var rel=new Set((a.getAttribute('rel')||'').toLowerCase().split(/\\s+/).filter(Boolean));rel.add('noopener');rel.add('noreferrer');a.setAttribute('rel',Array.from(rel).join(' '));}},true);");
+    jsLines.push("document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[href]'):null;if(!a)return;var h=a.getAttribute('href')||'';if(/^https?:\/\//i.test(h)){var rel=new Set((a.getAttribute('rel')||'').toLowerCase().split(/\s+/).filter(Boolean));rel.add('noopener');rel.add('noreferrer');a.setAttribute('rel',Array.from(rel).join(' '));}},true);");
   }
   if (c.privBloquearEval) {
     jsLines.push("try{window.eval=function(){throw new Error('eval bloqueado');};window.Function=function(){throw new Error('Function bloqueado');};}catch(e){}");
@@ -821,7 +807,6 @@ function capturarEstadoFormulario() {
   const o = {};
   CAMPOS.forEach(id => { const el = $(id); if (el) o[id] = el.value; });
   o.firmaActiva = !!firmaActiva;
-  o.fKind = $('fKind').value;
   return o;
 }
 function actualizarSelectorBorradores() {
@@ -878,7 +863,6 @@ function aplicarDatosFormulario(o) {
     else if (id === 'pwaBgColor') el.value = '#0d1117';
     else el.value = '';
   });
-  if (o && o.fKind) $('fKind').value = o.fKind;
   firmaActiva = !!(o && o.firmaActiva);
   actualizarUiFirma();
   sincronizarIdentidadProyecto(false);
@@ -1612,18 +1596,6 @@ function pintarQR(texto) {
   }
 }
 
-// ---- conexión robusta con GitHub Actions ----
-function repoParaRuns(repo, repoUrl) {
-  const raw = String(repo || repoUrl || '').trim();
-  if (!raw) return '';
-  try {
-    const u = new URL(raw);
-    return u.pathname.replace(/^\/+|\/+$/g, '').replace(/\/actions(?:\/.*)?$/i, '');
-  } catch (e) {
-    return raw.replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
-  }
-}
-
 // ---- construir ----
 $('bBuild').onclick = async () => {
   clearInterval(poll);
@@ -1660,13 +1632,21 @@ $('bBuild').onclick = async () => {
     $('fVersion').focus();
     return;
   }
-  
+  const prevMismoRepo = getHist().find(x => (x.repoSlug === repoSlug || slugify(x.nombre) === repoSlug) && x.tipo === 'apk');
+  if (type === 'apk' && prevMismoRepo && prevMismoRepo.versionCode && versionCode <= Number(prevMismoRepo.versionCode)) {
+    toast('Para actualizar encima de la APK anterior (' + prevMismoRepo.version + '), subí versionCode a ' + (Number(prevMismoRepo.versionCode) + 1) + ' o más.', 'err');
+    $('fVersionCode').focus();
+    return;
+  }
   if (kind === 'web') {
     const rawHtml = $('manualCode').value.trim();
     if (!rawHtml) {
       toast('Validación: en modo Web necesitás pegar el código HTML o cargar un ZIP.', 'err');
       $('manualCode').focus();
       return;
+    }
+    if (!/<html|<body|<!doctype/i.test(rawHtml)) {
+      if (!confirm('Aviso de validación: el código no tiene estructura HTML completa (<html>/<body>). ¿Continuar igual?')) return;
     }
   }
 
@@ -1677,6 +1657,10 @@ $('bBuild').onclick = async () => {
     if (hasKeystore && (!aliasVal || !storePassVal)) {
       toast('Validación de firma: cargaste un keystore pero falta el Alias o la Contraseña.', 'err');
       if (!aliasVal) $('firmaAlias').focus(); else $('firmaStorePassword').focus();
+      return;
+    }
+    if (!hasKeystore && (aliasVal || storePassVal)) {
+      toast('Validación de firma: completaste datos de firma pero falta subir el archivo keystore.', 'err');
       return;
     }
   }
@@ -1725,16 +1709,8 @@ $('bBuild').onclick = async () => {
     } : null,
     model: '',
     manualCode: htmlPreparado,
-    // Enviar el logo también como archivo para que el backend pueda subirlo
-    // al repositorio y usarlo en la APK, además del campo legacy `logo`.
-    assets: Object.assign({}, zipAssets, extraAssets, { 'logo.png': logo })
+    assets: Object.assign({}, zipAssets, extraAssets)
   };
-  if (!obtenerToken() || !state.github) {
-    log('⚠ Conectá GitHub antes de iniciar la compilación.', 'wa');
-    toast('Primero conectá GitHub para crear el repo y lanzar Actions.', 'err');
-    $('bGh').focus();
-    return;
-  }
   setConstruyendo(true);
   ctl = new AbortController();
   $('progWrap').classList.remove('hidden');
@@ -1742,15 +1718,12 @@ $('bBuild').onclick = async () => {
   function setProg(i, txt) { $('progBar').style.width = Math.min(100, (i / (pasos.length-1)) * 100) + '%'; $('progTxt').textContent = txt || pasos[i]; }
   setProg(0);
   try {
-    const buildStartedAt = Date.now();
     log('Creando repositorio y subiendo archivos…');
     const r = await api('/api/build', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
-    const repoRuns = repoParaRuns(r.repo, r.repoUrl);
-    if (!repoRuns) throw new Error('El servidor no devolvió el repositorio creado.');
-    log('✓ Repo creado: ' + (r.repo || r.repoUrl), 'ok');
+    log('✓ Repo creado: ' + r.repo, 'ok');
     log('✓ Archivos subidos', 'ok');
     setProg(1);
-    $('aRepo').href = r.repoUrl || ('https://github.com/' + repoRuns); $('aRepo').classList.remove('hidden');
+    $('aRepo').href = r.repoUrl; $('aRepo').classList.remove('hidden');
     if (r.siteUrl) {
       $('aSite').href = r.siteUrl; $('aSite').classList.remove('hidden');
       if (type === 'pwa') { $('aPwa').href = r.siteUrl; $('aPwa').classList.remove('hidden'); }
@@ -1793,72 +1766,44 @@ $('bBuild').onclick = async () => {
     }
     $('ultBuild').textContent = 'Último build (' + version + '): ' + entregaRecord.fecha;
 
-    if (type === 'apk' || type === 'pwa' || kind !== 'web') {
+    if (type === 'apk' || type === 'pwa') {
       log('Compilando APK en GitHub Actions… (podés cancelar)', 'wa');
-      let fallos = 0, consultando = false, detenido = false;
-      const finalizarConsulta = () => { detenido = true; clearTimeout(poll); };
-      const consultarBuild = async () => {
-        if (detenido || consultando) return;
-        consultando = true;
+      let fallos = 0;
+      poll = setInterval(async () => {
         try {
-          const run = await api('/api/runs?repo=' + encodeURIComponent(repoRuns) + '&after=' + encodeURIComponent(new Date(buildStartedAt).toISOString()));
-          if (run && run.none) { fallos = 0; return; }
+          const run = await api('/api/runs?repo=' + encodeURIComponent(r.repo));
+          if (run.none) return;
           fallos = 0;
           const st = (run.status || '') + (run.conclusion ? ' → ' + run.conclusion : '');
           if (st && st !== window._lastSt) { log('estado: ' + st); window._lastSt = st; }
           if (run.status === 'queued' || run.status === 'in_progress') setProg(2, 'Compilando en Actions… (' + run.status + ')');
-          if (run.conclusion === 'success' && run.artifact && run.artifact.downloadUrl) {
-            finalizarConsulta();
+          if (run.conclusion === 'success') {
+            clearInterval(poll);
             setProg(pasos.length - 1, 'Listo ✓');
             log('✓ APK listo', 'ok');
-            const urlActions = (r.repoUrl ? (r.repoUrl.replace(/\/+$/, '') + '/actions') : ('https://github.com/' + repoRuns + '/actions'));
-            $('aApk').textContent = '⬇ Descargar APK (ZIP)';
-            $('aApk').href = '#';
-            $('aApk').target = '_self';
+            const urlActions = (r.repoUrl ? (r.repoUrl.replace(/\/+$/, '') + '/actions') : (r.repo ? ('https://github.com/' + r.repo + '/actions') : '#'));
+            $('aApk').textContent = '⚙ Ver APK en Actions';
+            $('aApk').href = urlActions;
+            $('aApk').target = '_blank';
             $('aApk').rel = 'noopener';
-            $('aApk').onclick = async (ev) => {
-              ev.preventDefault();
-              try {
-                $('aApk').textContent = '⏳ Descargando…';
-                await descargarArchivoProtegido(run.artifact.downloadUrl, slugify(appName) + '-apk.zip');
-                $('aApk').textContent = '✓ Descargar APK (ZIP)';
-                toast('Descarga iniciada. Extraé el APK del ZIP.', 'ok');
-              } catch (e) {
-                $('aApk').textContent = '⬇ Descargar APK (ZIP)';
-                log('✗ Descarga: ' + e.message, 'er');
-                toast('No se pudo descargar el artefacto.', 'err');
-              }
-            };
+            $('aApk').onclick = null;
             $('aApk').classList.remove('hidden');
             $('acts').classList.remove('hidden');
             if ($('apkDownloadMsg')) {
               $('apkDownloadMsg').classList.remove('hidden');
-              $('apkDownloadMsg').textContent = '✓ Compilación lista. Tocá “Descargar APK (ZIP)”. Dentro del ZIP está la APK.';
+              $('apkDownloadMsg').textContent = '✓ Compilación lista. Tocá “Ver APK en Actions” para descargar el artefacto en GitHub.';
             }
             toast('APK listo en GitHub Actions ✓', 'ok');
-          } else if (run.conclusion === 'success') {
-            setProg(pasos.length - 1, 'Empaquetando APK…');
-            log('✓ Compilación terminada; esperando que GitHub publique el artefacto…', 'wa');
           } else if (run.conclusion) {
-            finalizarConsulta();
+            clearInterval(poll);
             setProg(2, '✗ ' + run.conclusion);
             log('✗ Compilación: ' + run.conclusion + '. Revisá Actions en el repo.', 'er');
           }
         } catch (e) {
-          if (e && e.name === 'AbortError') return;
           fallos++;
-          if (fallos >= 40) {
-            finalizarConsulta();
-            log('✗ No se pudo consultar el estado del build: ' + (e.message || e), 'er');
-          } else if (fallos === 3) {
-            log('⚠ Consulta temporalmente indisponible; reintentando… (' + (e.message || e) + ')', 'wa');
-          }
-        } finally {
-          consultando = false;
-          if (!detenido) poll = setTimeout(consultarBuild, 15000);
+          if (fallos >= 3) { clearInterval(poll); log('✗ No se pudo consultar el estado del build.', 'er'); }
         }
-      };
-      consultarBuild();
+      }, 15000);
     } else {
       setProg(pasos.length - 1, 'Listo ✓');
     }
@@ -1927,15 +1872,10 @@ $('fImportBackup').onchange = async (e) => {
 })();
 
 // ---- cancelar polling al cerrar pestaña ----
-window.addEventListener('beforeunload', () => { clearInterval(poll); clearTimeout(poll); if (ctl) ctl.abort(); });
+window.addEventListener('beforeunload', () => { clearInterval(poll); if (ctl) ctl.abort(); });
 
 // ---- arranque ----
 const q = new URLSearchParams(location.search);
-const callbackToken = q.get('token') || q.get('api_token') || q.get('access_token');
-if (callbackToken) {
-  guardarTokenSeguro(callbackToken, '');
-  toast('Sesión de GitHub recibida. Verificando conexión…', 'ok');
-}
 if (q.get('error')) log('✗ ' + q.get('error'), 'er');
 history.replaceState({}, '', location.pathname);
 cargarForm();
